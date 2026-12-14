@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ha"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#082b70"><title>NAPEP</title>
+<style>
+body{font-family:system-ui;margin:0;background:#f3f6fc;color:#14213d}header{background:#082b70;color:white;padding:22px;font-size:24px;font-weight:800}
+main{max-width:760px;margin:auto;padding:16px}.card{background:white;padding:16px;border-radius:15px;margin:12px 0;box-shadow:0 3px 15px #0001}
+input,button{font:inherit;padding:11px;border-radius:9px;border:1px solid #ccd6e5;width:100%;box-sizing:border-box;margin:5px 0}
+button{background:#1455b8;color:white;border:0;font-weight:700}.secondary{background:#e8eef8;color:#082b70}.danger{background:#a21d28}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.metric{background:#eaf2ff;padding:12px;border-radius:10px}.metric b{display:block;font-size:18px}
+.hidden{display:none!important}.muted{color:#68758a;font-size:13px}.item{border:1px solid #dce5f2;padding:12px;border-radius:10px;margin:8px 0}
+label{display:block;font-size:13px;margin-top:8px}.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+</style></head><body><header>💰 NAPEP</header><main>
+<section id="login" class="card"><h2>Shiga NAPEP</h2>
+<label>Email</label><input id="email" type="email" autocomplete="username" placeholder="Email">
+<label>Password</label><input id="password" type="password" autocomplete="current-password" placeholder="Password">
+<button id="loginBtn">Shiga</button><p id="loginMsg" class="muted">Yi amfani da email da password na Firebase Authentication.</p></section>
+<section id="dashboard" class="hidden">
+<div class="row"><b id="welcome">Dashboard</b><button id="logout" style="width:auto">Fita</button></div>
+<div id="adminPanel" class="hidden">
+<div class="card"><h3>Ƙara memba</h3>
+<label>Sunan memba</label><input id="newName" placeholder="Suna">
+<label>Email na memba</label><input id="newEmail" type="email" placeholder="Email">
+<label>Password na farko (a kalla haruffa 8)</label><input id="newPassword" type="password" placeholder="Password">
+<label>Jimillar kuɗin da zai biya (₦)</label><input id="newTotal" type="number" min="1" placeholder="100000">
+<button id="addMember">Ƙirƙiri memba</button><p id="createMsg" class="muted"></p></div>
+<div class="card"><h3>Jerin membobi</h3><div id="members"></div></div>
+<div class="card"><h3>Tarihin biyan kuɗi</h3><div id="allPayments"></div></div>
+</div>
+<div id="memberPanel" class="hidden"><div class="card"><h3>Bayanan adashinka</h3>
+<div class="grid"><div class="metric">Jimilla<b id="mTotal">₦0</b></div><div class="metric">An biya<b id="mPaid">₦0</b></div><div class="metric">Saura<b id="mLeft">₦0</b></div></div>
+<h3>Tarihin biyan kuɗi</h3><div id="myPayments"></div></div></div>
+</section></main>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+import { getFirestore, doc, getDoc, collection, getDocs, addDoc, serverTimestamp, query, orderBy } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
+import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-functions.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCoRx8g97V__IUtPkfYDrjhc7RtkRYZD8g",
+  authDomain: "napep-e73b4.firebaseapp.com",
+  projectId: "napep-e73b4",
+  storageBucket: "napep-e73b4.firebasestorage.app",
+  messagingSenderId: "528169149601",
+  appId: "1:528169149601:web:8d78957252ca9e1decbce0",
+  measurementId: "G-PVD1Y0L2MG"
+};
+const ADMIN_UID = "MkIzT7zARwZ4cPpFLsU56rF725s1";
+const app=initializeApp(firebaseConfig), auth=getAuth(app), db=getFirestore(app), functions=getFunctions(app);
+const $=id=>document.getElementById(id), money=n=>"₦"+Number(n||0).toLocaleString("en-NG");
+let current=null, isAdmin=false, stopRender=false;
+$("loginBtn").onclick=async()=>{ $("loginMsg").textContent="Ana shiga..."; try{await signInWithEmailAndPassword(auth,$("email").value.trim(),$("password").value)}catch(e){$("loginMsg").textContent="Shiga bai yiwu ba: "+e.message}};
+$("logout").onclick=()=>signOut(auth);
+onAuthStateChanged(auth, async user=>{
+ current=user;
+ if(!user){$("login").classList.remove("hidden");$("dashboard").classList.add("hidden");return}
+ $("login").classList.add("hidden");$("dashboard").classList.remove("hidden");
+ isAdmin=user.uid===ADMIN_UID;
+ $("adminPanel").classList.toggle("hidden",!isAdmin);$("memberPanel").classList.toggle("hidden",isAdmin);
+ $("welcome").textContent=isAdmin?"Admin":"Bayanan memba";
+ if(isAdmin) await loadAdmin(); else await loadMember();
+});
+$("addMember").onclick=async()=>{
+ const name=$("newName").value.trim(),email=$("newEmail").value.trim(),password=$("newPassword").value,totalAmount=Number($("newTotal").value);
+ $("createMsg").textContent="Ana ƙirƙira...";
+ try{const create=httpsCallable(functions,"createMember");await create({name,email,password,totalAmount});$("createMsg").textContent="An ƙirƙiri memba. Ka ba shi email da password ta sirri.";["newName","newEmail","newPassword","newTotal"].forEach(x=>$(x).value="");await loadAdmin()}
+ catch(e){$("createMsg").textContent="Kuskure: "+e.message}
+};
+async function loadAdmin(){
+ const snap=await getDocs(collection(db,"members"));let rows=[],total=0,paid=0,history=[];
+ for(const d of snap.docs){if(d.id===ADMIN_UID)continue;const m=d.data();const ps=await getDocs(query(collection(db,"members",d.id,"payments"),orderBy("createdAt","desc")));
+ let sum=0;ps.forEach(p=>{const x=p.data();sum+=Number(x.amount||0);history.push({name:m.name||m.email,amount:x.amount,date:x.receivedDate||"",createdAt:x.createdAt?.toDate?.()||null})});
+ total+=Number(m.totalAmount||0);paid+=sum;
+ rows.push(`<div class="item"><b>${safe(m.name||m.email||"Memba")}</b><p class="muted">Jimilla: ${money(m.totalAmount)} · An biya: ${money(sum)} · Saura: ${money(Math.max(0,Number(m.totalAmount||0)-sum))}</p>
+ <label>Adadin kuɗin da ya biya (₦)</label><input type="number" min="1" id="amt_${d.id}" placeholder="Misali 5000">
+ <label>Ranar da aka karɓi kuɗin</label><input type="date" id="date_${d.id}">
+ <button data-pay="${d.id}">Ajiye biyan kuɗi</button></div>`);
+ }
+ $("members").innerHTML=`<div class="grid"><div class="metric">Jimilla<b>${money(total)}</b></div><div class="metric">An biya<b>${money(paid)}</b></div><div class="metric">Saura<b>${money(total-paid)}</b></div></div>`+rows.join("")||"Babu membobi.";
+ document.querySelectorAll("[data-pay]").forEach(b=>b.onclick=()=>record(b.dataset.pay));
+ $("allPayments").innerHTML=history.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(x=>`<div class="item">${safe(x.name)} — <b>${money(x.amount)}</b><p class="muted">Ranar karɓa: ${safe(x.date)}</p></div>`).join("")||"Babu biyan kuɗi tukuna.";
+}
+async function record(uid){
+ const amount=Number($("amt_"+uid).value),receivedDate=$("date_"+uid).value;
+ if(!amount||amount<=0||!receivedDate){alert("Cika adadin kuɗi da ranar da aka karɓa.");return}
+ await addDoc(collection(db,"members",uid,"payments"),{amount,receivedDate,createdAt:serverTimestamp(),createdBy:current.uid});
+ await loadAdmin();alert("An ajiye biyan kuɗi.");
+}
+async function loadMember(){
+ const ref=doc(db,"members",current.uid),snap=await getDoc(ref);
+ if(!snap.exists()){$("myPayments").textContent="Ba a sami bayananka ba. Tuntuɓi Admin.";return}
+ const m=snap.data(),ps=await getDocs(query(collection(db,"members",current.uid,"payments"),orderBy("createdAt","desc")));
+ let paid=0,items=[];ps.forEach(p=>{const x=p.data();paid+=Number(x.amount||0);items.push(`<div class="item"><b>${money(x.amount)}</b><p class="muted">Ranar karɓa: ${safe(x.receivedDate||"")}</p></div>`)});
+ $("mTotal").textContent=money(m.totalAmount);$("mPaid").textContent=money(paid);$("mLeft").textContent=money(Math.max(0,Number(m.totalAmount||0)-paid));$("myPayments").innerHTML=items.join("")||"Babu biyan kuɗi tukuna.";
+}
+function safe(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+</script></body></html>
